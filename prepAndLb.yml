@@ -1,0 +1,163 @@
+---
+- name: Base OS preparation for all 8 nodes
+  hosts: all
+  tasks:
+    - name: Populate /etc/hosts for isolated cluster resolution
+      blockinfile:
+        path: /etc/hosts
+        block: |
+          10.10.10.10 k8sVip
+          10.10.10.11 lb1
+          10.10.10.12 lb2
+          10.10.10.21 cp1
+          10.10.10.22 cp2
+          10.10.10.23 cp3
+          10.10.10.31 wn1
+          10.10.10.32 wn2
+          10.10.10.33 wn3
+
+    - name: Disable swap immediately
+      command: swapoff -a
+      changed_when: false
+
+    - name: Disable swap permanently in /etc/fstab
+      replace:
+        path: /etc/fstab
+        regexp: '^([^#].*?\sswap\s+sw\s+.*)$'
+        replace: '# \1'
+
+    - name: Configure kernel modules for K8s and Cilium
+      copy:
+        dest: /etc/modules-load.d/k8s.conf
+        content: |
+          overlay
+          br_netfilter
+
+    - name: Load overlay and br_netfilter modules
+      modprobe:
+        name: "{{ item }}"
+        state: present
+      loop:
+        - overlay
+        - br_netfilter
+
+    - name: Apply sysctl networking parameters
+      copy:
+        dest: /etc/sysctl.d/k8s.conf
+        content: |
+          net.bridge.bridge-nf-call-iptables  = 1
+          net.bridge.bridge-nf-call-ip6tables = 1
+          net.ipv4.ip_forward                 = 1
+          net.ipv4.conf.all.rp_filter         = 0
+          net.ipv4.conf.default.rp_filter     = 0
+
+    - name: Reload sysctl
+      command: sysctl --system
+      changed_when: false
+
+- name: Configure HAProxy and Keepalived on LB nodes
+  hosts: loadBalancers
+  tasks:
+    - name: Allow binding to non-local VIP in sysctl
+      copy:
+        dest: /etc/sysctl.d/99-haproxy.conf
+        content: |
+          net.ipv4.ip_nonlocal_bind = 1
+
+    - name: Apply sysctl for HAProxy
+      command: sysctl --system
+      changed_when: false
+
+    - name: Configure HAProxy for Kubernetes API (port 6443)
+      copy:
+        dest: /etc/haproxy/haproxy.cfg
+        content: |
+          global
+              log /dev/log local0
+              daemon
+          defaults
+              log global
+              mode tcp
+              option tcplog
+              timeout connect 5000ms
+              timeout client  50000ms
+              timeout server  50000ms
+          frontend k8sApiFrontend
+              bind *:6443
+              mode tcp
+              default_backend k8sApiBackend
+          backend k8sApiBackend
+              mode tcp
+              balance roundrobin
+              option tcp-check
+              server cp1 10.10.10.21:6443 check fall 3 rise 2
+              server cp2 10.10.10.22:6443 check fall 3 rise 2
+              server cp3 10.10.10.23:6443 check fall 3 rise 2
+
+    - name: Configure Keepalived for VIP 10.10.10.10
+      copy:
+        dest: /etc/keepalived/keepalived.conf
+        content: |
+          vrrp_instance VI_1 {
+              state {{ 'MASTER' if inventory_hostname == 'lb1' else 'BACKUP' }}
+              interface enp1s0
+              virtual_router_id 51
+              priority {{ 101 if inventory_hostname == 'lb1' else 100 }}
+              advert_int 1
+              authentication {
+                  auth_type PASS
+                  auth_pass k8sHaSecret
+              }
+              virtual_ipaddress {
+                  10.10.10.10/24
+              }
+          }
+
+    - name: Enable and restart haproxy and keepalived
+      systemd:
+        name: "{{ item }}"
+        state: restarted
+        enabled: yes
+      loop:
+        - haproxy
+        - keepalived
+
+- name: Enable containerd and kubelet on K8s cluster nodes
+  hosts: k8sCluster
+  tasks:
+    - name: Copy missing etcd 3.5.24-0 archive to cluster nodes
+      copy:
+        src: /home/arcsaad/k8sRepo/etcd-3.5.24.tar
+        dest: /tmp/etcd-3.5.24.tar
+
+    - name: Import etcd 3.5.24-0 into containerd k8s.io namespace
+      command: ctr -n k8s.io images import /tmp/etcd-3.5.24.tar
+
+    - name: Remove temporary etcd archive
+      file:
+        path: /tmp/etcd-3.5.24.tar
+        state: absent
+
+    - name: Generate default containerd config
+      shell: containerd config default > /etc/containerd/config.toml
+
+    - name: Enable SystemdCgroup in containerd
+      replace:
+        path: /etc/containerd/config.toml
+        regexp: 'SystemdCgroup = false'
+        replace: 'SystemdCgroup = true'
+
+    - name: Set local sandbox_image to pause 3.10
+      replace:
+        path: /etc/containerd/config.toml
+        regexp: 'sandbox_image = ".*"'
+        replace: 'sandbox_image = "registry.k8s.io/pause:3.10"'
+
+    - name: Restart and enable containerd and kubelet
+      systemd:
+        name: "{{ item }}"
+        state: restarted
+        enabled: yes
+      loop:
+        - containerd
+        - kubelet
