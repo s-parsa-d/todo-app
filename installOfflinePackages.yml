@@ -1,0 +1,355 @@
+---
+# Phase 1: Check installed packages and prepare offline APT source only if needed
+- name: Check packages and prepare offline APT source
+  hosts: all
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+
+  vars:
+    repo_src: "{{ lookup('env', 'HOME') }}/k8sRepo"
+    repo_dest: /opt/k8sRepo
+    offline_source: /etc/apt/sources.list.d/k8s-offline.list
+    offline_lists_dir: /var/lib/apt/lists/k8s-offline
+
+    lb_packages:
+      - haproxy
+      - keepalived
+      - iproute2
+
+    k8s_packages:
+      - containerd.io
+      - cri-tools
+      - kubeadm
+      - kubectl
+      - kubelet
+      - kubernetes-cni
+      - conntrack
+      - ebtables
+      - ethtool
+      - iproute2
+      - ipset
+      - iptables
+      - ipvsadm
+      - kmod
+      - socat
+
+  tasks:
+    - name: Set required package list per node role
+      ansible.builtin.set_fact:
+        required_packages: >-
+          {{
+            lb_packages if inventory_hostname in groups['loadBalancers']
+            else k8s_packages
+          }}
+
+    - name: Check if required packages are already installed
+      ansible.builtin.command:
+        argv:
+          - dpkg-query
+          - -W
+          - "-f=${db:Status-Status}\n"
+          - "{{ item }}"
+      loop: "{{ required_packages }}"
+      loop_control:
+        label: "{{ item }}"
+      register: pkg_status
+      changed_when: false
+      failed_when: false
+
+    - name: Determine whether offline package installation is needed
+      ansible.builtin.set_fact:
+        needs_package_install: >-
+          {{
+            (pkg_status.results | selectattr('rc', 'ne', 0) | list | length > 0) or
+            (pkg_status.results | map(attribute='stdout') | map('trim') | reject('equalto', 'installed') | list | length > 0)
+          }}
+
+    - name: Report package check status
+      ansible.builtin.debug:
+        msg: >-
+          {{ inventory_hostname }}: {{
+            'All required packages are already installed, skipping repo copy and install.'
+            if not needs_package_install
+            else 'Missing packages detected, preparing offline installation.'
+          }}
+
+    - name: Find local Debian packages on controller
+      ansible.builtin.set_fact:
+        local_deb_files: >-
+          {{ lookup('ansible.builtin.fileglob', repo_src + '/*.deb', wantlist=True) }}
+      delegate_to: localhost
+      delegate_facts: true
+      run_once: true
+      become: false
+      when: needs_package_install
+
+    - name: Validate local Debian packages exist on controller
+      ansible.builtin.assert:
+        that:
+          - hostvars['localhost'].local_deb_files is defined
+          - hostvars['localhost'].local_deb_files | length > 0
+        fail_msg: "No .deb packages found in {{ repo_src }}"
+      run_once: true
+      become: false
+      when: needs_package_install
+
+    - name: Create repository directory
+      ansible.builtin.file:
+        path: "{{ repo_dest }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      when: needs_package_install
+
+    - name: Copy only Debian packages to nodes that need installation
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: "{{ repo_dest }}/"
+        owner: root
+        group: root
+        mode: "0644"
+      loop: "{{ hostvars['localhost'].local_deb_files | default([]) }}"
+      loop_control:
+        label: "{{ item | basename }}"
+      when: needs_package_install
+
+    - name: Install the local index generator script
+      ansible.builtin.copy:
+        dest: /usr/local/sbin/build-k8srepo-index.py
+        owner: root
+        group: root
+        mode: "0755"
+        content: |
+          #!/usr/bin/python3
+
+          import gzip
+          import hashlib
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          repo = Path(sys.argv[1])
+          packages = sorted(repo.glob("*.deb"))
+
+          if not packages:
+              raise SystemExit("No .deb files found")
+
+          records = []
+
+          for deb in packages:
+              control = subprocess.run(
+                  ["dpkg-deb", "-f", str(deb)],
+                  check=True,
+                  capture_output=True,
+                  text=True
+              ).stdout.strip()
+
+              if not control:
+                  raise SystemExit(f"Invalid package: {deb.name}")
+
+              digest = hashlib.sha256()
+
+              with deb.open("rb") as package_file:
+                  for chunk in iter(lambda: package_file.read(1024 * 1024), b""):
+                      digest.update(chunk)
+
+              record = (
+                  control
+                  + f"\nFilename: ./{deb.name}"
+                  + f"\nSize: {deb.stat().st_size}"
+                  + f"\nSHA256: {digest.hexdigest()}"
+              )
+
+              records.append(record)
+
+          payload = ("\n\n".join(records) + "\n").encode()
+
+          (repo / "Packages").write_bytes(payload)
+
+          with (repo / "Packages.gz").open("wb") as output:
+              with gzip.GzipFile(
+                  fileobj=output,
+                  mode="wb",
+                  mtime=0
+              ) as compressed:
+                  compressed.write(payload)
+
+          print(f"Indexed {len(packages)} DEB packages")
+      when: needs_package_install
+
+    - name: Generate the local package index
+      ansible.builtin.command:
+        argv:
+          - /usr/local/sbin/build-k8srepo-index.py
+          - "{{ repo_dest }}"
+      register: index_result
+      changed_when: true
+      when: needs_package_install
+
+    - name: Configure local APT source
+      ansible.builtin.copy:
+        dest: "{{ offline_source }}"
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          deb [trusted=yes] file:{{ repo_dest }} ./
+      when: needs_package_install
+
+    - name: Create isolated APT lists directory
+      ansible.builtin.file:
+        path: "{{ offline_lists_dir }}/partial"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      when: needs_package_install
+
+    - name: Update package index from local repository only
+      ansible.builtin.command:
+        argv:
+          - apt-get
+          - -o
+          - "Dir::Etc::sourcelist={{ offline_source }}"
+          - -o
+          - Dir::Etc::sourceparts=-
+          - -o
+          - "Dir::State::lists={{ offline_lists_dir }}/"
+          - -o
+          - APT::Get::List-Cleanup=0
+          - update
+      changed_when: true
+      when: needs_package_install
+
+
+# Phase 2: Install packages on Load Balancers
+- name: Install Load Balancer packages
+  hosts: loadBalancers
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+
+  tasks:
+    - name: Simulate offline LB installation
+      ansible.builtin.command:
+        argv: >-
+          {{
+            [
+              'apt-get',
+              '-o', 'Dir::Etc::sourcelist=' + offline_source,
+              '-o', 'Dir::Etc::sourceparts=-',
+              '-o', 'Dir::State::lists=' + offline_lists_dir + '/',
+              '--simulate',
+              '--no-install-recommends',
+              'install'
+            ] + lb_packages
+          }}
+      register: lb_plan
+      changed_when: false
+      when: needs_package_install
+
+    - name: Install LB packages offline
+      ansible.builtin.command:
+        argv: >-
+          {{
+            [
+              'apt-get',
+              '-y',
+              '--no-install-recommends',
+              '-o', 'Dir::Etc::sourcelist=' + offline_source,
+              '-o', 'Dir::Etc::sourceparts=-',
+              '-o', 'Dir::State::lists=' + offline_lists_dir + '/',
+              'install'
+            ] + lb_packages
+          }}
+      register: lb_install
+      changed_when: "'0 upgraded, 0 newly installed' not in lb_install.stdout"
+      when: needs_package_install
+
+
+# Phase 3: Install Kubernetes packages on CP and Workers
+- name: Install Kubernetes packages
+  hosts: k8sCluster
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+
+  tasks:
+    - name: Simulate offline Kubernetes installation
+      ansible.builtin.command:
+        argv: >-
+          {{
+            [
+              'apt-get',
+              '-o', 'Dir::Etc::sourcelist=' + offline_source,
+              '-o', 'Dir::Etc::sourceparts=-',
+              '-o', 'Dir::State::lists=' + offline_lists_dir + '/',
+              '--simulate',
+              '--no-install-recommends',
+              'install'
+            ] + k8s_packages
+          }}
+      register: k8s_plan
+      changed_when: false
+      when: needs_package_install
+
+    - name: Install Kubernetes packages offline
+      ansible.builtin.command:
+        argv: >-
+          {{
+            [
+              'apt-get',
+              '-y',
+              '--no-install-recommends',
+              '-o', 'Dir::Etc::sourcelist=' + offline_source,
+              '-o', 'Dir::Etc::sourceparts=-',
+              '-o', 'Dir::State::lists=' + offline_lists_dir + '/',
+              'install'
+            ] + k8s_packages
+          }}
+      register: k8s_install
+      changed_when: "'0 upgraded, 0 newly installed' not in k8s_install.stdout"
+      when: needs_package_install
+
+
+# Phase 4: Clean up transferred packages and temporary APT configuration
+- name: Clean up offline repository and temporary APT files
+  hosts: all
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Remove temporary offline APT source
+      ansible.builtin.file:
+        path: /etc/apt/sources.list.d/k8s-offline.list
+        state: absent
+
+    - name: Remove isolated APT lists directory
+      ansible.builtin.file:
+        path: /var/lib/apt/lists/k8s-offline
+        state: absent
+
+    - name: Remove transferred package repository
+      ansible.builtin.file:
+        path: /opt/k8sRepo
+        state: absent
+
+    - name: Remove lowercase leftover repository directory if present
+      ansible.builtin.file:
+        path: /opt/k8srepo
+        state: absent
+
+    - name: Remove local index generator script
+      ansible.builtin.file:
+        path: /usr/local/sbin/build-k8srepo-index.py
+        state: absent
+
+    - name: Clean APT cache
+      ansible.builtin.command:
+        argv:
+          - apt-get
+          - clean
+      changed_when: false
+      when: needs_package_install | default(false)

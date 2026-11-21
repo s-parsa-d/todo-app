@@ -1,0 +1,69 @@
+---
+- name: Check and compare installed package versions
+  hosts: all
+  gather_facts: false
+  become: false
+
+  vars:
+    packages_to_check:
+      - containerd.io
+      - cri-tools
+      - kubernetes-cni
+      - kubeadm
+      - kubelet
+      - kubectl
+      - haproxy
+      - keepalived
+
+  tasks:
+    # --------------------------------------------------
+    # Collect installed package versions from each VM
+    # --------------------------------------------------
+
+    - name: Check package versions
+      ansible.builtin.command:
+        argv:
+          - dpkg-query
+          - -W
+          - "-f=${Version}|${db:Status-Status}"
+          - "{{ item }}"
+      loop: "{{ packages_to_check }}"
+      loop_control:
+        label: "{{ item }}"
+      register: package_query
+      changed_when: false
+      failed_when: false
+
+    # --------------------------------------------------
+    # Build a dictionary for each VM
+    # --------------------------------------------------
+
+    - name: Build package version report
+      ansible.builtin.set_fact:
+        package_versions: >-
+          {{
+            dict(
+              package_query.results
+              | map(attribute='item')
+              | zip(
+                  package_query.results
+                  | map(attribute='stdout')
+                )
+            )
+          }}
+
+    # --------------------------------------------------
+    # Compare all VMs
+    # --------------------------------------------------
+
+    - name: Display package version comparison
+      ansible.builtin.debug:
+        msg: |
+          PACKAGE VERSION COMPARISON
+
+          | Package | {{ groups['all'] | join(' | ') }} |
+          |---|{% for host in groups['all'] %}---|{% endfor %}
+          {% for package in packages_to_check %}
+          | {{ package }} |{% for host in groups['all'] %} {{ hostvars[host].package_versions[package] | default('UNAVAILABLE', true) }} |{% endfor %}
+          {% endfor %}
+      run_once: true

@@ -1,0 +1,860 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>گزارش پیاده‌سازی کلاستر آفلاین کوبرنتیز و رفع اشکالات</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;600;700;900&family=Fira+Code:wght@400;500;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-primary: #0d1117;
+      --bg-secondary: #161b22;
+      --bg-tertiary: #21262d;
+      --border-color: #30363d;
+      --text-main: #c9d1d9;
+      --text-muted: #8b949e;
+      --accent-blue: #58a6ff;
+      --accent-green: #3fb950;
+      --accent-red: #f85149;
+      --accent-yellow: #d29922;
+      --accent-purple: #bc8cff;
+      --accent-cyan: #39c5cf;
+      --card-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5), 0 8px 10px -6px rgba(0, 0, 0, 0.5);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: 'Vazirmatn', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background-color: var(--bg-primary);
+      color: var(--text-main);
+      line-height: 1.8;
+      padding: 2.5rem 1.5rem;
+    }
+
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+    }
+
+    header {
+      text-align: center;
+      margin-bottom: 3.5rem;
+      padding-bottom: 2rem;
+      border-bottom: 1px solid var(--border-color);
+      position: relative;
+    }
+
+    header::after {
+      content: '';
+      position: absolute;
+      bottom: -1px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 150px;
+      height: 3px;
+      background: linear-gradient(90deg, transparent, var(--accent-blue), transparent);
+    }
+
+    .badge-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      background-color: rgba(63, 185, 80, 0.15);
+      color: var(--accent-green);
+      border: 1px solid rgba(63, 185, 80, 0.4);
+      padding: 0.35rem 1rem;
+      border-radius: 9999px;
+      font-size: 0.9rem;
+      font-weight: 600;
+      margin-bottom: 1.25rem;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      background-color: var(--accent-green);
+      border-radius: 50%;
+      box-shadow: 0 0 8px var(--accent-green);
+      animation: pulse 2s infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(0.9); }
+    }
+
+    h1 {
+      font-size: 2.3rem;
+      font-weight: 900;
+      color: #ffffff;
+      margin-bottom: 0.75rem;
+      letter-spacing: -0.5px;
+    }
+
+    .subtitle {
+      color: var(--text-muted);
+      font-size: 1.1rem;
+      max-width: 750px;
+      margin: 0 auto;
+    }
+
+    .meta-bar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 1.5rem;
+      margin-top: 1.5rem;
+      font-size: 0.9rem;
+      color: var(--text-muted);
+    }
+
+    .meta-item {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+
+    section {
+      background-color: var(--bg-secondary);
+      border: 1px solid var(--border-color);
+      border-radius: 12px;
+      padding: 2rem;
+      margin-bottom: 2.5rem;
+      box-shadow: var(--card-shadow);
+    }
+
+    h2 {
+      font-size: 1.5rem;
+      font-weight: 700;
+      color: #ffffff;
+      margin-bottom: 1.5rem;
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      border-bottom: 1px solid var(--border-color);
+      padding-bottom: 0.75rem;
+    }
+
+    h2 .icon {
+      color: var(--accent-blue);
+      font-size: 1.3rem;
+    }
+
+    h3 {
+      font-size: 1.2rem;
+      font-weight: 600;
+      color: #e6edf3;
+      margin: 1.5rem 0 1rem;
+    }
+
+    /* Grid & Cards */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 1.5rem;
+      margin-top: 1rem;
+    }
+
+    .card {
+      background-color: var(--bg-tertiary);
+      border: 1px solid var(--border-color);
+      border-radius: 8px;
+      padding: 1.25rem;
+    }
+
+    .card-title {
+      font-weight: 700;
+      color: var(--accent-cyan);
+      margin-bottom: 0.5rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    /* Tables */
+    .table-container {
+      overflow-x: auto;
+      margin: 1rem 0;
+      border-radius: 8px;
+      border: 1px solid var(--border-color);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: right;
+      font-size: 0.95rem;
+    }
+
+    th {
+      background-color: var(--bg-tertiary);
+      color: #ffffff;
+      padding: 0.85rem 1rem;
+      font-weight: 600;
+      border-bottom: 1px solid var(--border-color);
+    }
+
+    td {
+      padding: 0.85rem 1rem;
+      border-bottom: 1px solid var(--border-color);
+      color: var(--text-main);
+    }
+
+    tr:last-child td {
+      border-bottom: none;
+    }
+
+    tr:nth-child(even) td {
+      background-color: rgba(255, 255, 255, 0.02);
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 0.2rem 0.6rem;
+      border-radius: 4px;
+      font-size: 0.8rem;
+      font-weight: 600;
+    }
+
+    .badge-master { background-color: rgba(88, 166, 255, 0.2); color: var(--accent-blue); }
+    .badge-backup { background-color: rgba(139, 148, 158, 0.2); color: var(--text-muted); }
+    .badge-cp { background-color: rgba(188, 140, 255, 0.2); color: var(--accent-purple); }
+    .badge-worker { background-color: rgba(63, 185, 80, 0.2); color: var(--accent-green); }
+
+    /* Timeline */
+    .timeline {
+      position: relative;
+      padding-right: 2rem;
+      margin: 1.5rem 0;
+    }
+
+    .timeline::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      right: 7px;
+      width: 2px;
+      background-color: var(--border-color);
+    }
+
+    .timeline-item {
+      position: relative;
+      margin-bottom: 2rem;
+    }
+
+    .timeline-item:last-child {
+      margin-bottom: 0;
+    }
+
+    .timeline-dot {
+      position: absolute;
+      right: -2rem;
+      top: 0.4rem;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background-color: var(--bg-primary);
+      border: 3px solid var(--accent-blue);
+      z-index: 1;
+    }
+
+    .timeline-dot.success { border-color: var(--accent-green); }
+    .timeline-dot.warning { border-color: var(--accent-yellow); }
+
+    .timeline-content {
+      background-color: var(--bg-tertiary);
+      border: 1px solid var(--border-color);
+      border-radius: 8px;
+      padding: 1.25rem;
+    }
+
+    .timeline-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 0.5rem;
+    }
+
+    .timeline-title {
+      font-weight: 700;
+      font-size: 1.05rem;
+      color: #ffffff;
+    }
+
+    .timeline-step {
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--accent-blue);
+      background: rgba(88, 166, 255, 0.1);
+      padding: 0.15rem 0.6rem;
+      border-radius: 4px;
+    }
+
+    /* Error & Solution Box */
+    .error-card {
+      border: 1px solid var(--border-color);
+      background-color: var(--bg-tertiary);
+      border-radius: 8px;
+      margin-bottom: 1.5rem;
+      overflow: hidden;
+    }
+
+    .error-header {
+      padding: 1rem 1.25rem;
+      background-color: rgba(248, 81, 73, 0.1);
+      border-bottom: 1px solid rgba(248, 81, 73, 0.2);
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+    }
+
+    .error-header h4 {
+      color: var(--accent-red);
+      font-size: 1.05rem;
+      font-weight: 700;
+      margin: 0;
+    }
+
+    .error-body {
+      padding: 1.25rem;
+    }
+
+    .error-section {
+      margin-bottom: 1rem;
+    }
+
+    .error-section:last-child {
+      margin-bottom: 0;
+    }
+
+    .error-label {
+      font-weight: 700;
+      font-size: 0.9rem;
+      margin-bottom: 0.4rem;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .error-label.symptom { color: var(--accent-yellow); }
+    .error-label.root-cause { color: var(--accent-red); }
+    .error-label.solution { color: var(--accent-green); }
+
+    /* Code Blocks */
+    pre {
+      font-family: 'Fira Code', monospace;
+      direction: ltr;
+      text-align: left;
+      background-color: #0b0e14;
+      border: 1px solid #1f242c;
+      border-radius: 6px;
+      padding: 1rem;
+      overflow-x: auto;
+      font-size: 0.88rem;
+      line-height: 1.6;
+      color: #e6edf3;
+      margin: 0.75rem 0;
+    }
+
+    code {
+      font-family: 'Fira Code', monospace;
+      direction: ltr;
+      display: inline-block;
+      background-color: var(--bg-tertiary);
+      padding: 0.15rem 0.4rem;
+      border-radius: 4px;
+      font-size: 0.85em;
+      color: var(--accent-cyan);
+    }
+
+    pre code {
+      background: none;
+      padding: 0;
+      color: inherit;
+    }
+
+    .code-title {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background-color: #1f242c;
+      padding: 0.4rem 1rem;
+      font-size: 0.8rem;
+      font-family: 'Fira Code', monospace;
+      direction: ltr;
+      border-top-left-radius: 6px;
+      border-top-right-radius: 6px;
+      color: var(--text-muted);
+      border-bottom: 1px solid var(--border-color);
+    }
+
+    .code-container {
+      margin: 1rem 0;
+    }
+
+    .code-container pre {
+      margin-top: 0;
+      border-top-left-radius: 0;
+      border-top-right-radius: 0;
+    }
+
+    /* Tabs */
+    .tabs {
+      display: flex;
+      gap: 0.5rem;
+      margin-bottom: 1rem;
+      border-bottom: 1px solid var(--border-color);
+      padding-bottom: 0.5rem;
+    }
+
+    .tab-btn {
+      background: transparent;
+      border: none;
+      color: var(--text-muted);
+      font-family: inherit;
+      font-size: 0.95rem;
+      font-weight: 600;
+      padding: 0.5rem 1rem;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+
+    .tab-btn:hover {
+      color: #ffffff;
+      background-color: var(--bg-tertiary);
+    }
+
+    .tab-btn.active {
+      color: var(--accent-blue);
+      background-color: rgba(88, 166, 255, 0.15);
+    }
+
+    .tab-pane {
+      display: none;
+    }
+
+    .tab-pane.active {
+      display: block;
+    }
+
+    footer {
+      text-align: center;
+      padding-top: 2rem;
+      border-top: 1px solid var(--border-color);
+      color: var(--text-muted);
+      font-size: 0.85rem;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="container">
+    <!-- Header -->
+    <header>
+      <div class="badge-status">
+        <span class="status-dot"></span>
+        وضعیت کلاستر: Fully Operational & 100% Ready (Offline)
+      </div>
+      <h1>مستندات و نقشه راه پیاده‌سازی کلاستر آفلاین Kubernetes</h1>
+      <p class="subtitle">
+        راهنمای کامل مراحل معماری، راه‌اندازی با Ansible، تنظیمات High Availability (HAProxy & Keepalived)، و چالش‌ها و عیب‌یابی‌های انجام‌شده در محیط Air-Gapped.
+      </p>
+      <div class="meta-bar">
+        <div class="meta-item"><span>سیستم هایپروایزر:</span> <strong>Arch Linux (QEMU/KVM)</strong></div>
+        <div class="meta-item"><span>نسخه کوبرنتیز:</span> <strong>v1.36.5</strong></div>
+        <div class="meta-item"><span>ران‌تایم:</span> <strong>containerd v2.4.2</strong></div>
+        <div class="meta-item"><span>شبکه و CNI:</span> <strong>Cilium v1.20.4 (eBPF)</strong></div>
+      </div>
+    </header>
+
+    <!-- Section 1: Architecture -->
+    <section>
+      <h2><span class="icon">🏛️</span> معماری و توپولوژی سیستم</h2>
+      <p>
+        این پروژه در قالب یک محیط کاملاً ایزوله (Air-Gapped / Isolated Libvirt Bridge) روی شبکه داخلی <code>10.10.10.0/24</code> پیاده‌سازی شده است. هیچ‌یک از ماشین‌های مجازی دسترسی اینترنت مستقیم ندارند و تمامی پکیج‌های دبیان، فایل‌های باینری و تصاویر ایمیج کانتینرها از مخزن آفلاین <code>/home/arcsaad/k8sRepo</code> تامین می‌شوند.
+      </p>
+
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>نام نود</th>
+              <th>نقش (Role)</th>
+              <th>آدرس IP</th>
+              <th>سخت‌افزار / منابع</th>
+              <th>توضیحات و جزئیات</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>lb1</strong></td>
+              <td><span class="badge badge-master">Load Balancer (Master)</span></td>
+              <td><code>10.10.10.11</code></td>
+              <td>1 Core / 1 GB RAM</td>
+              <td>Keepalived Priority 101 (دارنده VIP)، HAProxy Frontend :6443</td>
+            </tr>
+            <tr>
+              <td><strong>lb2</strong></td>
+              <td><span class="badge badge-backup">Load Balancer (Backup)</span></td>
+              <td><code>10.10.10.12</code></td>
+              <td>1 Core / 1 GB RAM</td>
+              <td>Keepalived Priority 100، آماده جابجایی خودکار در صورت بروز اختلال</td>
+            </tr>
+            <tr>
+              <td><strong>cp1</strong></td>
+              <td><span class="badge badge-cp">Primary Control Plane</span></td>
+              <td><code>10.10.10.21</code></td>
+              <td>2 Cores / 2 GB RAM</td>
+              <td>بوت‌استرپ کلاستر با Kubeadm، استقرار مانیفست‌های اولیه Cilium</td>
+            </tr>
+            <tr>
+              <td><strong>cp2</strong></td>
+              <td><span class="badge badge-cp">Control Plane Replica</span></td>
+              <td><code>10.10.10.22</code></td>
+              <td>2 Cores / 2 GB RAM</td>
+              <td>عضو کوئوروم etcd، متصل شده به صورت کنترل پلن افزونه</td>
+            </tr>
+            <tr>
+              <td><strong>cp3</strong></td>
+              <td><span class="badge badge-cp">Control Plane Replica</span></td>
+              <td><code>10.10.10.23</code></td>
+              <td>2 Cores / 2 GB RAM</td>
+              <td>عضو کوئوروم etcd، متصل شده به صورت کنترل پلن افزونه</td>
+            </tr>
+            <tr>
+              <td><strong>wn1</strong></td>
+              <td><span class="badge badge-worker">Worker Node</span></td>
+              <td><code>10.10.10.31</code></td>
+              <td>2 Cores / 1 GB RAM</td>
+              <td>میزبان بارهای کاری (Workloads) و Podهای کلاستر</td>
+            </tr>
+            <tr>
+              <td><strong>wn2</strong></td>
+              <td><span class="badge badge-worker">Worker Node</span></td>
+              <td><code>10.10.10.32</code></td>
+              <td>2 Cores / 1 GB RAM</td>
+              <td>میزبان بارهای کاری (Workloads) و Podهای کلاستر</td>
+            </tr>
+            <tr>
+              <td><strong>wn3</strong></td>
+              <td><span class="badge badge-worker">Worker Node</span></td>
+              <td><code>10.10.10.33</code></td>
+              <td>2 Cores / 1 GB RAM</td>
+              <td>میزبان بارهای کاری (Workloads) و Podهای کلاستر</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p style="margin-top: 0.75rem; font-size: 0.95rem; color: var(--accent-cyan);">
+        📌 <strong>Virtual IP (VIP):</strong> <code>10.10.10.10:6443</code> به عنوان اندپوینت اصلی کلاستر مدیریت ترافیک API Server را به صورت متوازن بین سه نود Master توزیع می‌کند.
+      </p>
+    </section>
+
+    <!-- Section 2: Journey & Workflow -->
+    <section>
+      <h2><span class="icon">🚀</span> مسیر طی‌شده و مراحل پیاده‌سازی</h2>
+      <p>راه‌اندازی این کلاستر در ۴ پلی‌بوک استاندارد، تکرارپذیر (Idempotent) و تفکیک‌شده سازمان‌دهی شد:</p>
+
+      <div class="timeline">
+        <div class="timeline-item">
+          <div class="timeline-dot success"></div>
+          <div class="timeline-content">
+            <div class="timeline-header">
+              <span class="timeline-title">مرحله ۱: آماده‌سازی نودها و راه‌اندازی Load Balancing</span>
+              <span class="timeline-step">prepAndLb.yml</span>
+            </div>
+            <p>
+              تنظیم <code>/etc/hosts</code> روی تمام ۸ ماشین، غیرفعال‌سازی Swap به صورت دائمی، بارگذاری ماژول‌های کرنل <code>overlay</code> و <code>br_netfilter</code>، فعال‌سازی <code>ip_forward</code> و <code>ip_nonlocal_bind</code>، و در نهایت کانفیگ و اعتبارسنجی HAProxy و Keepalived به همراه راه‌اندازی containerd با Cgroup سیستمی (<code>SystemdCgroup = true</code>).
+            </p>
+          </div>
+        </div>
+
+        <div class="timeline-item">
+          <div class="timeline-dot success"></div>
+          <div class="timeline-content">
+            <div class="timeline-header">
+              <span class="timeline-title">مرحله ۲: نصب پکیج‌های سیستم‌عامل در وضعیت آفلاین</span>
+              <span class="timeline-step">installOfflinePackages.yml</span>
+            </div>
+            <p>
+              بررسی بسته‌های نصب‌شده؛ در صورت نیاز، فایل‌های <code>*.deb</code> به نودها منتقل شده و با اسکریپت پایتون <code>build-k8srepo-index.py</code> یک مخزن محلی کامپایل و ایندکس می‌شود. سپس بسته‌های کوبرنتیز بدون ارتباط با اینترنت نصب شده و محیط به طور خودکار پاکسازی می‌گردد.
+            </p>
+          </div>
+        </div>
+
+        <div class="timeline-item">
+          <div class="timeline-dot success"></div>
+          <div class="timeline-content">
+            <div class="timeline-header">
+              <span class="timeline-title">مرحله ۳: انتقال و ایمپورت تصاویر کانتینری (Images)</span>
+              <span class="timeline-step">importImages.yml</span>
+            </div>
+            <p>
+              انتقال آرشیوهای <code>k8s-core-images.tar</code> و <code>k8s-cilium-images.tar</code> به مسیر <code>/var/tmp</code> در نودها، ایمپورت مستقیم در نیم‌اسپیس <code>k8s.io</code> کانتینرد و اعمال تگ‌های دایجست (Digest Tags) جهت جلوگیری از ارورهای ImagePullBackOff.
+            </p>
+          </div>
+        </div>
+
+        <div class="timeline-item">
+          <div class="timeline-dot success"></div>
+          <div class="timeline-content">
+            <div class="timeline-header">
+              <span class="timeline-title">مرحله ۴: بوت‌استرپ و الحاق اعضای کلاستر</span>
+              <span class="timeline-step">initCluster.yml</span>
+            </div>
+            <p>
+              اجرای <code>kubeadm init</code> روی نود <code>cp1</code> متصل به VIP، رندر محلی مانیفست Cilium با Helm بدون kube-proxy، استقرار مانیفست روی کلاستر، آپلود امن سرتیفیکیت‌ها، و در نهایت جوین موفق نودهای کنترل پلن (<code>cp2, cp3</code>) و نودهای ورکر (<code>wn1..3</code>).
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 3: Config Files -->
+    <section>
+      <h2><span class="icon">⚙️</span> فایل‌های پیکربندی HAProxy و Keepalived</h2>
+      <p>این پیکربندی‌ها وظیفه ارائه High Availability پایدار و Failover شفاف پورت 6443 برای دسترسی به kube-apiserver را بر عهده دارند:</p>
+
+      <div class="tabs">
+        <button class="tab-btn active" onclick="switchTab(event, 'haproxy-tab')">HAProxy (haproxy.cfg)</button>
+        <button class="tab-btn" onclick="switchTab(event, 'keepalived-tab')">Keepalived (keepalived.conf)</button>
+        <button class="tab-btn" onclick="switchTab(event, 'check-tab')">اسکریپت پایش (check_haproxy.sh)</button>
+      </div>
+
+      <!-- Tab: HAProxy -->
+      <div id="haproxy-tab" class="tab-pane active">
+        <div class="code-container">
+          <div class="code-title">
+            <span>/etc/haproxy/haproxy.cfg</span>
+            <span>TCP Load Balancer</span>
+          </div>
+          <pre><code>global
+    log /dev/log local0
+    daemon
+
+defaults
+    log global
+    mode tcp
+    option tcplog
+    timeout connect 5s
+    timeout client  50s
+    timeout server  50s
+
+frontend k8sApiFrontend
+    bind *:6443
+    mode tcp
+    default_backend k8sApiBackend
+
+backend k8sApiBackend
+    mode tcp
+    balance roundrobin
+    option tcp-check
+    server cp1 10.10.10.21:6443 check fall 3 rise 2
+    server cp2 10.10.10.22:6443 check fall 3 rise 2
+    server cp3 10.10.10.23:6443 check fall 3 rise 2</code></pre>
+        </div>
+      </div>
+
+      <!-- Tab: Keepalived -->
+      <div id="keepalived-tab" class="tab-pane">
+        <div class="code-container">
+          <div class="code-title">
+            <span>/etc/keepalived/keepalived.conf</span>
+            <span>VRRP Instance (lb1: MASTER, lb2: BACKUP)</span>
+          </div>
+          <pre><code>global_defs {
+    router_id {{ inventory_hostname | upper }}
+    enable_script_security
+    script_user root
+}
+
+vrrp_script check_haproxy {
+    script "/etc/keepalived/check_haproxy.sh"
+    interval 2
+    fall 2
+    rise 2
+    weight -30
+}
+
+vrrp_instance VI_1 {
+    state {{ 'MASTER' if inventory_hostname == 'lb1' else 'BACKUP' }}
+    interface enp1s0
+    virtual_router_id 51
+    priority {{ 101 if inventory_hostname == 'lb1' else 100 }}
+    advert_int 1
+
+    authentication {
+        auth_type PASS
+        auth_pass K8sHA123
+    }
+
+    virtual_ipaddress {
+        10.10.10.10/24
+    }
+
+    track_script {
+        check_haproxy
+    }
+}</code></pre>
+        </div>
+      </div>
+
+      <!-- Tab: Health Check -->
+      <div id="check-tab" class="tab-pane">
+        <div class="code-container">
+          <div class="code-title">
+            <span>/etc/keepalived/check_haproxy.sh</span>
+            <span>Keepalived Healthcheck Script</span>
+          </div>
+          <pre><code>#!/bin/sh
+/usr/bin/systemctl is-active --quiet haproxy</code></pre>
+        </div>
+        <p style="font-size: 0.9rem; color: var(--text-muted);">
+          💡 این اسکریپت در فواصل زمانی ۲ ثانیه‌ای وضعیت سرویس HAProxy را بررسی می‌کند. در صورت توقف سرویس، با کاهش وزن (Weight -30)، اولویت نود کاهش یافته و VIP بلافاصله به نود بکاپ منتقل می‌شود.
+        </p>
+      </div>
+    </section>
+
+    <!-- Section 4: Errors & Troubleshooting -->
+    <section>
+      <h2><span class="icon">🛠️</span> چالش‌ها، ارورهای رخ‌داده و راه‌حل‌های اعمال‌شده</h2>
+      <p>در فرایند ساخت کلاستر کاملاً آفلاین، چالش‌های زیر بروز کردند که همگی ریشه‌یابی و برطرف شدند:</p>
+
+      <!-- Error 1 -->
+      <div class="error-card">
+        <div class="error-header">
+          <span style="font-size: 1.2rem;">❌</span>
+          <h4>۱. خطای کمبود حافظه در انتقال تصاویر کانتینر (Errno 28: No space left on device)</h4>
+        </div>
+        <div class="error-body">
+          <div class="error-section">
+            <div class="error-label symptom"><span>🔍</span> علامت و خطا:</div>
+            <pre><code>fatal: [wn1]: FAILED! => {"changed": false, "msg": "Failed to replace: ... [Errno 28] No space left on device"}</code></pre>
+          </div>
+          <div class="error-section">
+            <div class="error-label root-cause"><span>🎯</span> علت ریشه‌ای:</div>
+            <p>
+              ماشین‌های ورکر با ۱ گیگابایت حافظه رم ایجاد شده بودند. در سیستم‌عامل دبیان با این میزان رم، پوشه <code>/tmp</code> به عنوان یک فایل‌سیستم موقت در حافظه (<code>tmpfs</code>) با سقف ۴۸۴ مگابایت مونت شده بود. هنگامی که پلی‌بوک آرشیوهای <code>k8s-core-images.tar</code> (۱۴۰ مگابایت) و <code>k8s-cilium-images.tar</code> (۳۵۵ مگابایت) را به صورت همزمان داخل <code>/tmp</code> کپی می‌کرد، حجم پر شده و فرایند متوقف می‌شد.
+            </p>
+          </div>
+          <div class="error-section">
+            <div class="error-label solution"><span>✅</span> راهکار برطرف‌سازی:</div>
+            <p>
+              ۱. مسیر موقت ایمیج‌ها از <code>/tmp</code> به <code>/var/tmp</code> (که روی دیسک ۲۶ گیگابایتی <code>/dev/vda1</code> قرار دارد) تغییر داده شد.<br>
+              ۲. مرحله پاکسازی آرشیوهای قدیمی از <code>/tmp</code> به پلی‌بوک اضافه شد تا رم آزاد شود.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Error 2 -->
+      <div class="error-card">
+        <div class="error-header">
+          <span style="font-size: 1.2rem;">❌</span>
+          <h4>۲. خطای Bind Address و Timeout در kubeadm init phase upload-certs</h4>
+        </div>
+        <div class="error-body">
+          <div class="error-section">
+            <div class="error-label symptom"><span>🔍</span> علامت و خطا:</div>
+            <pre><code>cannot use "0.0.0.0" as the bind address for the API Server
+Get "https://dl.k8s.io/...": dial tcp: lookup dl.k8s.io on ...: dial udp: i/o timeout</code></pre>
+          </div>
+          <div class="error-section">
+            <div class="error-label root-cause"><span>🎯</span> علت ریشه‌ای:</div>
+            <p>
+              پس از قطع کارت شبکه دوم (NAT) و تبدیل کلاستر به یک شبکه کاملاً ایزوله، روت پیش‌فرض در <code>/proc/net/route</code> وجود نداشت. ابزار <code>kubeadm</code> به صورت خودکار قادر به تشخیص آدرس اینترفیس نبود و به آدرس پیش‌فرض <code>0.0.0.0</code> برمی‌گشت که برای آپلود سرتیفیکیت‌ها غیرمجاز است. همچنین kubeadm سعی می‌کرد نسخه‌های جدید را از سرور گوگل چک کند که به دلیل قطع بودن اینترنت به تایم‌اوت می‌خورد.
+            </p>
+          </div>
+          <div class="error-section">
+            <div class="error-label solution"><span>✅</span> راهکار برطرف‌سازی:</div>
+            <p>
+              یک فایل کانفیگ موقت (<code>/tmp/kubeadm-upload-certs.yaml</code>) به صورت دینامیک ایجاد شد که صراحتاً پارامترهای <code>kubernetesVersion</code> و <code>advertiseAddress</code> را تزریق می‌کرد. سپس دستور با فلگ <code>--config</code> اجرا شد تا بدون نیاز به اینترنت و بدون خطا کلید سرتیفیکیت رمزنگاری را تولید و آپلود کند.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Error 3 -->
+      <div class="error-card">
+        <div class="error-header">
+          <span style="font-size: 1.2rem;">❌</span>
+          <h4>۳. توقف CoreDNS در حلقه CrashLoopBackOff به دلیل نبود فورواردر DNS</h4>
+        </div>
+        <div class="error-body">
+          <div class="error-section">
+            <div class="error-label symptom"><span>🔍</span> علامت و خطا:</div>
+            <pre><code>plugin/forward: no nameservers found
+[FATAL] plugin/coredns: CoreDNS-1.12.0 ... failed to start</code></pre>
+          </div>
+          <div class="error-section">
+            <div class="error-label root-cause"><span>🎯</span> علت ریشه‌ای:</div>
+            <p>
+              در شبکه ایزوله، فایل <code>/etc/resolv.conf</code> روی نودها حاوی هیچ سرور DNS بالادستی (Upstream DNS) نبود. پلاگین پیش‌فرض <code>forward . /etc/resolv.conf</code> در کانفیگ CoreDNS با مشاهده خالی بودن لیست، متوقف می‌شد و کرش می‌کرد.
+            </p>
+          </div>
+          <div class="error-section">
+            <div class="error-label solution"><span>✅</span> راهکار برطرف‌سازی:</div>
+            <p>
+              بخش <code>forward . /etc/resolv.conf</code> از کانفیگ‌مپ CoreDNS حذف شد. بدین ترتیب CoreDNS توانست بدون نیاز به اینترنت یا سرورهای خارجی، تمامی رکوردهای محلی کلاستر (<code>*.cluster.local</code>) را به صورت کامل و پایدار تحلیل و حل کند.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Error 4 -->
+      <div class="error-card">
+        <div class="error-header">
+          <span style="font-size: 1.2rem;">❌</span>
+          <h4>۴. خطای ImagePullBackOff پادهای Cilium در محیط کاملاً آفلاین</h4>
+        </div>
+        <div class="error-body">
+          <div class="error-section">
+            <div class="error-label symptom"><span>🔍</span> علامت و خطا:</div>
+            <pre><code>Failed to pull image "quay.io/cilium/cilium:v1.20.4@sha256:20fe92e4c8...": connection refused</code></pre>
+          </div>
+          <div class="error-section">
+            <div class="error-label root-cause"><span>🎯</span> علت ریشه‌ای:</div>
+            <p>
+              تصاویر وارد شده در containerd تنها تگ متنی داشتند، در حالی که مانیفست Helm تولید شده توسط Cilium تصاویر را با رشته Sha256 Digest دقیق فراخوانی می‌کرد. در نتیجه ران‌تایم محلی تگ مورد نظر را تطبیق نمی‌داد و سعی در دانلود آن از اینترنت می‌کرد.
+            </p>
+          </div>
+          <div class="error-section">
+            <div class="error-label solution"><span>✅</span> راهکار برطرف‌سازی:</div>
+            <p>
+              با دستور <code>ctr -n k8s.io images tag</code>، تگ‌های دایجست دقیق به تصاویر وارد شده الصاق گردید تا پادهای شبکه بدون نیاز به فراخوانی ریموت اجرا شوند.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Footer -->
+    <footer>
+      <p>تهیه شده جهت ارائه پروژه DevOps Lab • کلاستر آفلاین Kubernetes HA با معماری Cilium eBPF</p>
+      <p style="margin-top: 0.25rem;">فایل گزارش: <code style="direction: ltr;">devops_k8s_offline_report.html</code></p>
+    </footer>
+  </div>
+
+  <script>
+    function switchTab(evt, tabId) {
+      const tabPanes = document.querySelectorAll('.tab-pane');
+      tabPanes.forEach(pane => pane.classList.remove('active'));
+
+      const tabBtns = document.querySelectorAll('.tab-btn');
+      tabBtns.forEach(btn => btn.classList.remove('active'));
+
+      document.getElementById(tabId).classList.add('active');
+      evt.currentTarget.classList.add('active');
+    }
+  </script>
+</body>
+</html>

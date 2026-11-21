@@ -1,0 +1,12 @@
+---
+- name: Step 1 - Install offline packages (skipped automatically if already installed)
+  ansible.builtin.import_playbook: installOfflinePackages.yml
+
+- name: Step 2 - Prepare OS, HAProxy/Keepalived, and containerd
+  ansible.builtin.import_playbook: prepAndLb.yml
+
+- name: Step 3 - Import offline container images (skipped automatically if already imported)
+  ansible.builtin.import_playbook: importImages.yml
+
+- name: Step 4 - Initialize Kubernetes control plane, Cilium, and join nodes
+  ansible.builtin.import_playbook: initCluster.yml
