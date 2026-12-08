@@ -2,7 +2,7 @@
 - name: Step 1 - Install offline packages (skipped automatically if already installed)
   ansible.builtin.import_playbook: installOfflinePackages.yml
 
-- name: Step 2 - Prepare OS, HAProxy/Keepalived, and containerd
+- name: Step 2 - Prepare OS, HAProxy, and containerd
   ansible.builtin.import_playbook: prepAndLb.yml
 
 - name: Step 3 - Import offline container images (skipped automatically if already imported)

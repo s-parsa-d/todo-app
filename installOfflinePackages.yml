@@ -14,7 +14,6 @@
 
     lb_packages:
       - haproxy
-      - keepalived
       - iproute2
 
     k8s_packages:
@@ -74,6 +73,18 @@
             else 'Missing packages detected, preparing offline installation.'
           }}
 
+    - name: Determine if any node needs offline package installation
+      ansible.builtin.set_fact:
+        any_needs_package_install: >-
+          {{
+            (groups['all']
+             | map('extract', hostvars, 'needs_package_install')
+             | select('truthy')
+             | list
+             | length) > 0
+          }}
+      run_once: true
+
     - name: Find local Debian packages on controller
       ansible.builtin.set_fact:
         local_deb_files: >-
@@ -82,7 +93,7 @@
       delegate_facts: true
       run_once: true
       become: false
-      when: needs_package_install
+      when: any_needs_package_install
 
     - name: Validate local Debian packages exist on controller
       ansible.builtin.assert:
@@ -92,7 +103,7 @@
         fail_msg: "No .deb packages found in {{ repo_src }}"
       run_once: true
       become: false
-      when: needs_package_install
+      when: any_needs_package_install
 
     - name: Create repository directory
       ansible.builtin.file:

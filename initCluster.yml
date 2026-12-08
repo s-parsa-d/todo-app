@@ -1,12 +1,12 @@
 ---
-- name: Initialize primary control plane (cp1) and deploy Cilium
+- name: Initialize control plane (cp1), deploy Cilium, and configure CoreDNS
   hosts: cp1
   become: true
   gather_facts: false
 
   vars:
     repo_src: "{{ lookup('env', 'HOME') }}/k8sRepo"
-    k8s_vip: "10.10.10.10"
+    k8s_api_host: "{{ hostvars[groups['loadBalancers'][0]]['ansible_host'] }}"
     k8s_port: "6443"
     pod_cidr: "10.244.0.0/16"
     k8s_version: "v1.36.5"
@@ -19,8 +19,7 @@
           - kubeadm
           - init
           - "--apiserver-advertise-address={{ ansible_host }}"
-          - "--control-plane-endpoint={{ k8s_vip }}:{{ k8s_port }}"
-          - --upload-certs
+          - "--control-plane-endpoint={{ k8s_api_host }}:{{ k8s_port }}"
           - "--pod-network-cidr={{ pod_cidr }}"
           - "--kubernetes-version={{ k8s_version }}"
           - --skip-phases=addon/kube-proxy
@@ -78,9 +77,11 @@
           - --set
           - kubeProxyReplacement=true
           - --set
-          - "k8sServiceHost={{ k8s_vip }}"
+          - "k8sServiceHost={{ k8s_api_host }}"
           - --set
           - "k8sServicePort={{ k8s_port }}"
+          - --set
+          - operator.replicas=1
       delegate_to: localhost
       become: false
       register: cilium_manifest
@@ -112,39 +113,73 @@
         state: absent
       when: cilium_check.rc != 0
 
-    - name: Create temporary kubeadm upload-certs config
-      ansible.builtin.copy:
-        dest: /tmp/kubeadm-upload-certs.yaml
-        owner: root
-        group: root
-        mode: "0600"
-        content: |
-          apiVersion: kubeadm.k8s.io/v1beta4
-          kind: ClusterConfiguration
-          kubernetesVersion: {{ k8s_version }}
-          ---
-          apiVersion: kubeadm.k8s.io/v1beta4
-          kind: InitConfiguration
-          localAPIEndpoint:
-            advertiseAddress: {{ ansible_host }}
-            bindPort: 6443
-
-    - name: Generate certificate key for control plane join
+    - name: Remove external resolv.conf forwarder from CoreDNS for offline cluster
       ansible.builtin.command:
         argv:
-          - kubeadm
-          - init
-          - phase
-          - upload-certs
-          - --upload-certs
-          - --config=/tmp/kubeadm-upload-certs.yaml
-      register: cert_key_output
-      changed_when: false
+          - python3
+          - -c
+          - |
+            import json, re, subprocess
+            raw = subprocess.check_output(
+                ["kubectl", "--kubeconfig=/etc/kubernetes/admin.conf", "-n", "kube-system", "get", "configmap", "coredns", "-o", "json"],
+                text=True,
+            )
+            cm = json.loads(raw)
+            corefile = cm["data"]["Corefile"]
+            updated = re.sub(r"(?m)^[ \t]*forward\s+\.\s+/etc/resolv\.conf(?:\s*\{[^}]*\})?[ \t]*\n?", "", corefile)
+            if updated != corefile:
+                cm["data"]["Corefile"] = updated
+                subprocess.run(
+                    ["kubectl", "--kubeconfig=/etc/kubernetes/admin.conf", "-n", "kube-system", "replace", "-f", "-"],
+                    input=json.dumps(cm),
+                    text=True,
+                    check=True,
+                )
+                print("UPDATED")
+            else:
+                print("UNCHANGED")
+      register: coredns_patch
+      changed_when: "'UPDATED' in coredns_patch.stdout"
 
-    - name: Remove temporary upload-certs config
-      ansible.builtin.file:
-        path: /tmp/kubeadm-upload-certs.yaml
-        state: absent
+    - name: Restart CoreDNS deployment if Corefile was updated
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - --kubeconfig=/etc/kubernetes/admin.conf
+          - -n
+          - kube-system
+          - rollout
+          - restart
+          - deployment/coredns
+      when: coredns_patch.changed
+
+- name: Check worker join status
+  hosts: workers
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Check whether worker node is already joined
+      ansible.builtin.stat:
+        path: /etc/kubernetes/kubelet.conf
+      register: kubelet_conf_stat
+
+- name: Generate worker join command only if needed
+  hosts: cp1
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Determine if any worker node needs joining
+      ansible.builtin.set_fact:
+        any_worker_needs_join: >-
+          {{
+            (groups['workers']
+             | map('extract', hostvars, 'kubelet_conf_stat')
+             | rejectattr('stat.exists')
+             | list
+             | length) > 0
+          }}
 
     - name: Generate join command for workers
       ansible.builtin.command:
@@ -155,25 +190,16 @@
           - --print-join-command
       register: join_cmd_output
       changed_when: false
+      when: any_worker_needs_join
 
-    - name: Save join commands as facts
+    - name: Save worker join command as fact
       ansible.builtin.set_fact:
         workerJoinCmd: "{{ join_cmd_output.stdout }}"
-        cpJoinCmd: "{{ join_cmd_output.stdout }} --control-plane --certificate-key {{ cert_key_output.stdout | regex_search('([a-f0-9]{64})') }}"
+      when:
+        - any_worker_needs_join
+        - join_cmd_output.stdout is defined
 
-- name: Join secondary control planes (cp2, cp3)
-  hosts: cp2:cp3
-  become: true
-  gather_facts: false
-  serial: 1
-
-  tasks:
-    - name: Join control plane node to cluster
-      ansible.builtin.command: "{{ hostvars['cp1']['cpJoinCmd'] }} --apiserver-advertise-address={{ ansible_host }}"
-      args:
-        creates: /etc/kubernetes/kubelet.conf
-
-- name: Join worker nodes (wn1, wn2, wn3)
+- name: Join worker nodes (wn1, wn2)
   hosts: workers
   become: true
   gather_facts: false
@@ -183,3 +209,4 @@
       ansible.builtin.command: "{{ hostvars['cp1']['workerJoinCmd'] }}"
       args:
         creates: /etc/kubernetes/kubelet.conf
+      when: not kubelet_conf_stat.stat.exists

@@ -1,0 +1,248 @@
+
+---
+- name: Prepare base operating system on all nodes
+  hosts: all
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Populate /etc/hosts
+      ansible.builtin.blockinfile:
+        path: /etc/hosts
+        marker: "# {mark} ANSIBLE K8S CLUSTER"
+        block: |
+          10.10.10.10 k8sVip
+          10.10.10.11 lb1
+          10.10.10.12 lb2
+          10.10.10.21 cp1
+          10.10.10.22 cp2
+          10.10.10.23 cp3
+          10.10.10.31 wn1
+          10.10.10.32 wn2
+          10.10.10.33 wn3
+
+- name: Prepare Kubernetes nodes
+  hosts: k8sCluster
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Disable swap immediately
+      ansible.builtin.command:
+        argv:
+          - swapoff
+          - -a
+      changed_when: false
+
+    - name: Disable swap permanently
+      ansible.builtin.replace:
+        path: /etc/fstab
+        regexp: '^([^#].*\s+swap\s+.*)$'
+        replace: '# \1'
+
+    - name: Configure required kernel modules
+      ansible.builtin.copy:
+        dest: /etc/modules-load.d/k8s.conf
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          overlay
+          br_netfilter
+
+    - name: Load required kernel modules
+      ansible.builtin.modprobe:
+        name: "{{ item }}"
+        state: present
+      loop:
+        - overlay
+        - br_netfilter
+
+    - name: Configure Kubernetes sysctl parameters
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/99-kubernetes.conf
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          net.bridge.bridge-nf-call-iptables = 1
+          net.bridge.bridge-nf-call-ip6tables = 1
+          net.ipv4.ip_forward = 1
+          net.ipv4.conf.all.rp_filter = 0
+          net.ipv4.conf.default.rp_filter = 0
+
+    - name: Apply sysctl configuration
+      ansible.builtin.command:
+        argv:
+          - sysctl
+          - --system
+      changed_when: false
+
+- name: Configure HAProxy and Keepalived
+  hosts: loadBalancers
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Configure non-local VIP binding
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/99-haproxy.conf
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          net.ipv4.ip_nonlocal_bind = 1
+
+    - name: Apply HAProxy sysctl
+      ansible.builtin.command:
+        argv:
+          - sysctl
+          - --system
+      changed_when: false
+
+    - name: Configure HAProxy
+      ansible.builtin.copy:
+        dest: /etc/haproxy/haproxy.cfg
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          global
+              log /dev/log local0
+              daemon
+
+          defaults
+              log global
+              mode tcp
+              option tcplog
+              timeout connect 5s
+              timeout client  50s
+              timeout server  50s
+
+          frontend k8sApiFrontend
+              bind *:6443
+              mode tcp
+              default_backend k8sApiBackend
+
+          backend k8sApiBackend
+              mode tcp
+              balance roundrobin
+              option tcp-check
+              server cp1 10.10.10.21:6443 check fall 3 rise 2
+              server cp2 10.10.10.22:6443 check fall 3 rise 2
+              server cp3 10.10.10.23:6443 check fall 3 rise 2
+
+    - name: Validate HAProxy configuration
+      ansible.builtin.command:
+        argv:
+          - haproxy
+          - -c
+          - -f
+          - /etc/haproxy/haproxy.cfg
+      changed_when: false
+
+    - name: Configure HAProxy health check for Keepalived
+      ansible.builtin.copy:
+        dest: /etc/keepalived/check_haproxy.sh
+        owner: root
+        group: root
+        mode: '0755'
+        content: |
+          #!/bin/sh
+          /usr/bin/systemctl is-active --quiet haproxy
+
+    - name: Configure Keepalived
+      ansible.builtin.copy:
+        dest: /etc/keepalived/keepalived.conf
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          global_defs {
+              router_id {{ inventory_hostname | upper }}
+              enable_script_security
+              script_user root
+          }
+
+          vrrp_script check_haproxy {
+              script "/etc/keepalived/check_haproxy.sh"
+              interval 2
+              fall 2
+              rise 2
+              weight -30
+          }
+
+          vrrp_instance VI_1 {
+              state {{ 'MASTER' if inventory_hostname == 'lb1' else 'BACKUP' }}
+              interface enp1s0
+              virtual_router_id 51
+              priority {{ 101 if inventory_hostname == 'lb1' else 100 }}
+              advert_int 1
+
+              authentication {
+                  auth_type PASS
+                  auth_pass K8sHA123
+              }
+
+              virtual_ipaddress {
+                  10.10.10.10/24
+              }
+
+              track_script {
+                  check_haproxy
+              }
+          }
+
+    - name: Validate Keepalived configuration
+      ansible.builtin.command:
+        argv:
+          - keepalived
+          - -t
+          - -f
+          - /etc/keepalived/keepalived.conf
+      changed_when: false
+
+    - name: Enable and restart HAProxy
+      ansible.builtin.systemd:
+        name: haproxy
+        enabled: true
+        state: restarted
+
+    - name: Enable and restart Keepalived
+      ansible.builtin.systemd:
+        name: keepalived
+        enabled: true
+        state: restarted
+
+- name: Configure containerd and kubelet
+  hosts: k8sCluster
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Generate default containerd configuration
+      ansible.builtin.command:
+        cmd: containerd config default
+      register: containerd_default
+      changed_when: false
+
+    - name: Write containerd configuration with SystemdCgroup enabled
+      ansible.builtin.copy:
+        dest: /etc/containerd/config.toml
+        owner: root
+        group: root
+        mode: '0644'
+        content: "{{ containerd_default.stdout | replace('SystemdCgroup = false', 'SystemdCgroup = true') }}\n"
+
+    - name: Enable and restart containerd
+      ansible.builtin.systemd:
+        name: containerd
+        enabled: true
+        state: restarted
+        daemon_reload: true
+
+    - name: Enable kubelet
+      ansible.builtin.systemd:
+        name: kubelet
+        enabled: true
+        state: started

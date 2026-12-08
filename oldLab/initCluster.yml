@@ -1,0 +1,185 @@
+---
+- name: Initialize primary control plane (cp1) and deploy Cilium
+  hosts: cp1
+  become: true
+  gather_facts: false
+
+  vars:
+    repo_src: "{{ lookup('env', 'HOME') }}/k8sRepo"
+    k8s_vip: "10.10.10.10"
+    k8s_port: "6443"
+    pod_cidr: "10.244.0.0/16"
+    k8s_version: "v1.36.5"
+    cilium_chart: "{{ repo_src }}/cilium-1.20.4.tgz"
+
+  tasks:
+    - name: Run kubeadm init on cp1
+      ansible.builtin.command:
+        argv:
+          - kubeadm
+          - init
+          - "--apiserver-advertise-address={{ ansible_host }}"
+          - "--control-plane-endpoint={{ k8s_vip }}:{{ k8s_port }}"
+          - --upload-certs
+          - "--pod-network-cidr={{ pod_cidr }}"
+          - "--kubernetes-version={{ k8s_version }}"
+          - --skip-phases=addon/kube-proxy
+      args:
+        creates: /etc/kubernetes/admin.conf
+
+    - name: Setup kubeconfig directory for SSH user on cp1
+      ansible.builtin.file:
+        path: "/home/{{ ansible_user }}/.kube"
+        state: directory
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0755"
+
+    - name: Copy admin.conf to SSH user kubeconfig on cp1
+      ansible.builtin.copy:
+        src: /etc/kubernetes/admin.conf
+        dest: "/home/{{ ansible_user }}/.kube/config"
+        remote_src: true
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0600"
+
+    - name: Fetch kubeconfig to local controller host
+      ansible.builtin.fetch:
+        src: /etc/kubernetes/admin.conf
+        dest: "{{ lookup('env', 'HOME') }}/.kube/config"
+        flat: true
+
+    - name: Check if Cilium DaemonSet already exists
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - --kubeconfig=/etc/kubernetes/admin.conf
+          - -n
+          - kube-system
+          - get
+          - daemonset
+          - cilium
+      register: cilium_check
+      changed_when: false
+      failed_when: false
+
+    - name: Render Cilium manifest offline on controller using Helm
+      ansible.builtin.command:
+        argv:
+          - helm
+          - template
+          - cilium
+          - "{{ cilium_chart }}"
+          - --namespace
+          - kube-system
+          - --set
+          - "ipam.operator.clusterPoolIPv4PodCIDRList={{ pod_cidr }}"
+          - --set
+          - kubeProxyReplacement=true
+          - --set
+          - "k8sServiceHost={{ k8s_vip }}"
+          - --set
+          - "k8sServicePort={{ k8s_port }}"
+      delegate_to: localhost
+      become: false
+      register: cilium_manifest
+      changed_when: false
+      when: cilium_check.rc != 0
+
+    - name: Copy rendered Cilium manifest to cp1
+      ansible.builtin.copy:
+        content: "{{ cilium_manifest.stdout }}\n"
+        dest: /tmp/cilium-rendered.yaml
+        owner: root
+        group: root
+        mode: "0644"
+      when: cilium_check.rc != 0
+
+    - name: Apply Cilium CNI manifest
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - --kubeconfig=/etc/kubernetes/admin.conf
+          - apply
+          - -f
+          - /tmp/cilium-rendered.yaml
+      when: cilium_check.rc != 0
+
+    - name: Remove temporary Cilium manifest from cp1
+      ansible.builtin.file:
+        path: /tmp/cilium-rendered.yaml
+        state: absent
+      when: cilium_check.rc != 0
+
+    - name: Create temporary kubeadm upload-certs config
+      ansible.builtin.copy:
+        dest: /tmp/kubeadm-upload-certs.yaml
+        owner: root
+        group: root
+        mode: "0600"
+        content: |
+          apiVersion: kubeadm.k8s.io/v1beta4
+          kind: ClusterConfiguration
+          kubernetesVersion: {{ k8s_version }}
+          ---
+          apiVersion: kubeadm.k8s.io/v1beta4
+          kind: InitConfiguration
+          localAPIEndpoint:
+            advertiseAddress: {{ ansible_host }}
+            bindPort: 6443
+
+    - name: Generate certificate key for control plane join
+      ansible.builtin.command:
+        argv:
+          - kubeadm
+          - init
+          - phase
+          - upload-certs
+          - --upload-certs
+          - --config=/tmp/kubeadm-upload-certs.yaml
+      register: cert_key_output
+      changed_when: false
+
+    - name: Remove temporary upload-certs config
+      ansible.builtin.file:
+        path: /tmp/kubeadm-upload-certs.yaml
+        state: absent
+
+    - name: Generate join command for workers
+      ansible.builtin.command:
+        argv:
+          - kubeadm
+          - token
+          - create
+          - --print-join-command
+      register: join_cmd_output
+      changed_when: false
+
+    - name: Save join commands as facts
+      ansible.builtin.set_fact:
+        workerJoinCmd: "{{ join_cmd_output.stdout }}"
+        cpJoinCmd: "{{ join_cmd_output.stdout }} --control-plane --certificate-key {{ cert_key_output.stdout | regex_search('([a-f0-9]{64})') }}"
+
+- name: Join secondary control planes (cp2, cp3)
+  hosts: cp2:cp3
+  become: true
+  gather_facts: false
+  serial: 1
+
+  tasks:
+    - name: Join control plane node to cluster
+      ansible.builtin.command: "{{ hostvars['cp1']['cpJoinCmd'] }} --apiserver-advertise-address={{ ansible_host }}"
+      args:
+        creates: /etc/kubernetes/kubelet.conf
+
+- name: Join worker nodes (wn1, wn2, wn3)
+  hosts: workers
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Join worker node to cluster
+      ansible.builtin.command: "{{ hostvars['cp1']['workerJoinCmd'] }}"
+      args:
+        creates: /etc/kubernetes/kubelet.conf

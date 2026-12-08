@@ -1,4 +1,3 @@
-
 ---
 - name: Prepare base operating system on all nodes
   hosts: all
@@ -6,20 +5,18 @@
   gather_facts: false
 
   tasks:
-    - name: Populate /etc/hosts
+    - name: Ensure node hostname matches inventory
+      ansible.builtin.hostname:
+        name: "{{ inventory_hostname }}"
+
+    - name: Populate /etc/hosts from inventory
       ansible.builtin.blockinfile:
         path: /etc/hosts
         marker: "# {mark} ANSIBLE K8S CLUSTER"
         block: |
-          10.10.10.10 k8sVip
-          10.10.10.11 lb1
-          10.10.10.12 lb2
-          10.10.10.21 cp1
-          10.10.10.22 cp2
-          10.10.10.23 cp3
-          10.10.10.31 wn1
-          10.10.10.32 wn2
-          10.10.10.33 wn3
+          {% for host in groups['all'] %}
+          {{ hostvars[host]['ansible_host'] }} {{ host }}
+          {% endfor %}
 
 - name: Prepare Kubernetes nodes
   hosts: k8sCluster
@@ -78,26 +75,46 @@
           - --system
       changed_when: false
 
-- name: Configure HAProxy and Keepalived
+- name: Configure HAProxy on single load balancer
   hosts: loadBalancers
   become: true
   gather_facts: false
 
   tasks:
-    - name: Configure non-local VIP binding
-      ansible.builtin.copy:
-        dest: /etc/sysctl.d/99-haproxy.conf
-        owner: root
-        group: root
-        mode: '0644'
-        content: |
-          net.ipv4.ip_nonlocal_bind = 1
+    - name: Check if legacy Keepalived service is installed
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - list-unit-files
+          - keepalived.service
+          - --no-legend
+      register: keepalived_unit
+      changed_when: false
+      failed_when: false
 
-    - name: Apply HAProxy sysctl
+    - name: Stop and disable legacy Keepalived if present
+      ansible.builtin.systemd:
+        name: keepalived
+        enabled: false
+        state: stopped
+      when: "'keepalived.service' in keepalived_unit.stdout"
+
+    - name: Remove legacy Keepalived and nonlocal-bind files
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/keepalived/keepalived.conf
+        - /etc/keepalived/check_haproxy.sh
+        - /etc/sysctl.d/99-haproxy.conf
+      register: legacy_lb_cleanup
+
+    - name: Reload sysctl if legacy nonlocal-bind config was removed
       ansible.builtin.command:
         argv:
           - sysctl
           - --system
+      when: legacy_lb_cleanup.changed
       changed_when: false
 
     - name: Configure HAProxy
@@ -115,9 +132,11 @@
               log global
               mode tcp
               option tcplog
+              option dontlognull
               timeout connect 5s
-              timeout client  50s
-              timeout server  50s
+              timeout client  1h
+              timeout server  1h
+              timeout tunnel  1h
 
           frontend k8sApiFrontend
               bind *:6443
@@ -128,9 +147,10 @@
               mode tcp
               balance roundrobin
               option tcp-check
-              server cp1 10.10.10.21:6443 check fall 3 rise 2
-              server cp2 10.10.10.22:6443 check fall 3 rise 2
-              server cp3 10.10.10.23:6443 check fall 3 rise 2
+          {% for host in groups['controlPlanes'] %}
+              server {{ host }} {{ hostvars[host]['ansible_host'] }}:6443 check fall 3 rise 2
+          {% endfor %}
+      register: haproxy_cfg
 
     - name: Validate HAProxy configuration
       ansible.builtin.command:
@@ -141,78 +161,17 @@
           - /etc/haproxy/haproxy.cfg
       changed_when: false
 
-    - name: Configure HAProxy health check for Keepalived
-      ansible.builtin.copy:
-        dest: /etc/keepalived/check_haproxy.sh
-        owner: root
-        group: root
-        mode: '0755'
-        content: |
-          #!/bin/sh
-          /usr/bin/systemctl is-active --quiet haproxy
+    - name: Restart HAProxy when configuration changed
+      ansible.builtin.systemd:
+        name: haproxy
+        state: restarted
+      when: haproxy_cfg.changed
 
-    - name: Configure Keepalived
-      ansible.builtin.copy:
-        dest: /etc/keepalived/keepalived.conf
-        owner: root
-        group: root
-        mode: '0644'
-        content: |
-          global_defs {
-              router_id {{ inventory_hostname | upper }}
-              enable_script_security
-              script_user root
-          }
-
-          vrrp_script check_haproxy {
-              script "/etc/keepalived/check_haproxy.sh"
-              interval 2
-              fall 2
-              rise 2
-              weight -30
-          }
-
-          vrrp_instance VI_1 {
-              state {{ 'MASTER' if inventory_hostname == 'lb1' else 'BACKUP' }}
-              interface enp1s0
-              virtual_router_id 51
-              priority {{ 101 if inventory_hostname == 'lb1' else 100 }}
-              advert_int 1
-
-              authentication {
-                  auth_type PASS
-                  auth_pass K8sHA123
-              }
-
-              virtual_ipaddress {
-                  10.10.10.10/24
-              }
-
-              track_script {
-                  check_haproxy
-              }
-          }
-
-    - name: Validate Keepalived configuration
-      ansible.builtin.command:
-        argv:
-          - keepalived
-          - -t
-          - -f
-          - /etc/keepalived/keepalived.conf
-      changed_when: false
-
-    - name: Enable and restart HAProxy
+    - name: Ensure HAProxy is enabled and running
       ansible.builtin.systemd:
         name: haproxy
         enabled: true
-        state: restarted
-
-    - name: Enable and restart Keepalived
-      ansible.builtin.systemd:
-        name: keepalived
-        enabled: true
-        state: restarted
+        state: started
 
 - name: Configure containerd and kubelet
   hosts: k8sCluster
@@ -233,12 +192,20 @@
         group: root
         mode: '0644'
         content: "{{ containerd_default.stdout | replace('SystemdCgroup = false', 'SystemdCgroup = true') }}\n"
+      register: containerd_cfg
 
-    - name: Enable and restart containerd
+    - name: Restart containerd when configuration changed
+      ansible.builtin.systemd:
+        name: containerd
+        state: restarted
+        daemon_reload: true
+      when: containerd_cfg.changed
+
+    - name: Ensure containerd is enabled and running
       ansible.builtin.systemd:
         name: containerd
         enabled: true
-        state: restarted
+        state: started
         daemon_reload: true
 
     - name: Enable kubelet

@@ -1,0 +1,77 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: po-namespace-viewer
+  namespace: todo-app
+rules:
+  - apiGroups: [""]
+    resources:
+      - pods
+      - services
+      - endpoints
+      - events
+      - persistentvolumeclaims
+      - configmaps
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources:
+      - deployments
+      - replicasets
+      - statefulsets
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["autoscaling"]
+    resources:
+      - horizontalpodautoscalers
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["metrics.k8s.io"]
+    resources:
+      - pods
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: po-cluster-viewer
+rules:
+  - apiGroups: [""]
+    resources:
+      - nodes
+      - namespaces
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["metrics.k8s.io"]
+    resources:
+      - nodes
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: po-namespace-viewer-binding
+  namespace: todo-app
+subjects:
+  - kind: Group
+    name: product-owners
+    apiGroup: rbac.authorization.k8s.io
+  - kind: ServiceAccount
+    name: sa-po
+    namespace: todo-app
+roleRef:
+  kind: Role
+  name: po-namespace-viewer
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: po-cluster-viewer-binding
+subjects:
+  - kind: Group
+    name: product-owners
+    apiGroup: rbac.authorization.k8s.io
+  - kind: ServiceAccount
+    name: sa-po
+    namespace: todo-app
+roleRef:
+  kind: ClusterRole
+  name: po-cluster-viewer
+  apiGroup: rbac.authorization.k8s.io

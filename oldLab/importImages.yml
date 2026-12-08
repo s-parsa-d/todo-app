@@ -1,0 +1,140 @@
+---
+- name: Distribute and import Kubernetes container images
+  hosts: k8sCluster
+  become: true
+  gather_facts: false
+
+  vars:
+    image_repo: "{{ lookup('env', 'HOME') }}/k8sRepo"
+    image_dest: /var/tmp
+    image_checks:
+      - archive: k8s-core-images.tar
+        sentinel: "registry.k8s.io/kube-apiserver:v1.36.5"
+      - archive: k8s-cilium-images.tar
+        sentinel: "quay.io/cilium/cilium:v1.20.4"
+
+  tasks:
+    - name: Check currently imported images in containerd
+      ansible.builtin.command:
+        argv:
+          - ctr
+          - -n
+          - k8s.io
+          - images
+          - list
+          - -q
+      register: existing_images
+      changed_when: false
+
+    - name: Determine missing image archives per node
+      ansible.builtin.set_fact:
+        missing_archives: >-
+          {{
+            image_checks
+            | rejectattr('sentinel', 'in', existing_images.stdout_lines)
+            | map(attribute='archive')
+            | list
+          }}
+
+    - name: Report image import status
+      ansible.builtin.debug:
+        msg: >-
+          {{ inventory_hostname }}: {{
+            'All required image archives already imported, skipping copy.'
+            if (missing_archives | length == 0)
+            else ('Missing archives to import: ' + (missing_archives | join(', ')))
+          }}
+
+    - name: Verify required local image archives exist on controller
+      ansible.builtin.stat:
+        path: "{{ image_repo }}/{{ item }}"
+      delegate_to: localhost
+      become: false
+      loop: "{{ image_checks | map(attribute='archive') | list }}"
+      register: local_archives
+      run_once: true
+
+    - name: Fail if any image archive is missing on controller
+      ansible.builtin.assert:
+        that:
+          - item.stat.exists
+          - item.stat.isreg
+        fail_msg: "Image archive {{ item.item }} is missing in {{ image_repo }}."
+      loop: "{{ local_archives.results }}"
+      run_once: true
+
+    - name: Clean up stale temporary image archives in /tmp
+      ansible.builtin.file:
+        path: "/tmp/{{ item }}"
+        state: absent
+      loop: "{{ image_checks | map(attribute='archive') | list }}"
+
+    - name: Copy missing image archives to nodes
+      ansible.builtin.copy:
+        src: "{{ image_repo }}/{{ item }}"
+        dest: "{{ image_dest }}/{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop: "{{ missing_archives }}"
+
+    - name: Import missing image archives into containerd
+      ansible.builtin.command:
+        argv:
+          - ctr
+          - -n
+          - k8s.io
+          - images
+          - import
+          - --digests
+          - "{{ image_dest }}/{{ item }}"
+      loop: "{{ missing_archives }}"
+      loop_control:
+        label: "{{ item }}"
+
+    - name: Remove temporary image archives
+      ansible.builtin.file:
+        path: "{{ image_dest }}/{{ item }}"
+        state: absent
+      loop: "{{ missing_archives }}"
+
+    - name: Ensure Cilium images are tagged with digest references
+      ansible.builtin.command:
+        argv:
+          - ctr
+          - -n
+          - k8s.io
+          - images
+          - tag
+          - "{{ item.src }}"
+          - "{{ item.target }}"
+      loop:
+        - src: "quay.io/cilium/cilium:v1.20.4"
+          target: "quay.io/cilium/cilium:v1.20.4@sha256:20fe92e4c86641233a450098c158d2d29085f3419931ab6bf681d2485dedf16e"
+        - src: "quay.io/cilium/cilium:v1.20.4"
+          target: "quay.io/cilium/cilium@sha256:20fe92e4c86641233a450098c158d2d29085f3419931ab6bf681d2485dedf16e"
+        - src: "quay.io/cilium/cilium-envoy:v1.39.5-1792733054-8c73b2816bc8239e27f1fd53b271884688137459"
+          target: "quay.io/cilium/cilium-envoy:v1.39.5-1792733054-8c73b2816bc8239e27f1fd53b271884688137459@sha256:547ab45f6092f681d9f54f3be9fa8fb1e705c9c5dc2df388efe3a52aa6965629"
+        - src: "quay.io/cilium/cilium-envoy:v1.39.5-1792733054-8c73b2816bc8239e27f1fd53b271884688137459"
+          target: "quay.io/cilium/cilium-envoy@sha256:547ab45f6092f681d9f54f3be9fa8fb1e705c9c5dc2df388efe3a52aa6965629"
+        - src: "quay.io/cilium/operator-generic:v1.20.4"
+          target: "quay.io/cilium/operator-generic:v1.20.4@sha256:7a7a3489dc66ad67e420d285c8a8d2e169b0957ad15e120f593d27081bf38d82"
+        - src: "quay.io/cilium/operator-generic:v1.20.4"
+          target: "quay.io/cilium/operator-generic@sha256:7a7a3489dc66ad67e420d285c8a8d2e169b0957ad15e120f593d27081bf38d82"
+      changed_when: false
+
+    - name: Verify imported Kubernetes images
+      ansible.builtin.command:
+        argv:
+          - ctr
+          - -n
+          - k8s.io
+          - images
+          - list
+          - -q
+      register: imported_images
+      changed_when: false
+
+    - name: Show imported image references
+      ansible.builtin.debug:
+        var: imported_images.stdout_lines

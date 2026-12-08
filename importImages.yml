@@ -8,6 +8,8 @@
     image_repo: "{{ lookup('env', 'HOME') }}/k8sRepo"
     image_dest: /var/tmp
     image_checks:
+      - archive: argocd-images.tar
+        sentinel: "quay.io/argoproj/argocd:v3.6.4"
       - archive: k8s-core-images.tar
         sentinel: "registry.k8s.io/kube-apiserver:v1.36.5"
       - archive: k8s-cilium-images.tar
@@ -98,6 +100,18 @@
         state: absent
       loop: "{{ missing_archives }}"
 
+    - name: Check containerd images before digest tagging
+      ansible.builtin.command:
+        argv:
+          - ctr
+          - -n
+          - k8s.io
+          - images
+          - list
+          - -q
+      register: pre_tag_images
+      changed_when: false
+
     - name: Ensure Cilium images are tagged with digest references
       ansible.builtin.command:
         argv:
@@ -121,7 +135,7 @@
           target: "quay.io/cilium/operator-generic:v1.20.4@sha256:7a7a3489dc66ad67e420d285c8a8d2e169b0957ad15e120f593d27081bf38d82"
         - src: "quay.io/cilium/operator-generic:v1.20.4"
           target: "quay.io/cilium/operator-generic@sha256:7a7a3489dc66ad67e420d285c8a8d2e169b0957ad15e120f593d27081bf38d82"
-      changed_when: false
+      when: item.target not in pre_tag_images.stdout_lines
 
     - name: Verify imported Kubernetes images
       ansible.builtin.command:
